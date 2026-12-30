@@ -3,7 +3,7 @@
 ## ✅ Completed Updates
 
 ### 1. Driver Management Update
-- **Removed:** Kimberly Hill (driver removed from database)
+- **Removed:** a former driver (driver removed from database)
 - **Active Drivers:** 24 (previously 25)
 - **Status:** ✓ Complete
 
@@ -88,14 +88,14 @@
 - ✅ Railway access indicators
 
 ### Driver Management
-- ✅ Kimberly Hill removed
+- ✅ a former driver removed
 - ✅ 24 active drivers remaining
 - ✅ All driver assignments intact
 
 ## 🔧 Database Updates
 
 ### Tables Modified
-1. **drivers** - Removed Kimberly Hill record
+1. **drivers** - Removed a former driver record
 2. **pickup_locations** - Added 4 new records
 3. **loads** - Has pickup_location_id foreign key for future use
 
@@ -141,7 +141,7 @@
 
 **All updates completed successfully!**
 
-- ✓ Kimberly Hill removed from drivers
+- ✓ a former driver removed from drivers
 - ✓ 4 new pickup locations added (Vulcan, E.R. Jahna x2, Cemex)
 - ✓ Total pickup locations: 10
 - ✓ Website updated and live

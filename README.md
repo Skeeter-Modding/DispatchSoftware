@@ -60,8 +60,15 @@ A comprehensive AI-powered dispatch management system for dump truck and aggrega
    pip install -r requirements.txt
    ```
 
-3. **Set environment variables** (optional for AI features)
+3. **Set environment variables** (auth is required; AI is optional)
+
+   The app fails closed: until `DISPATCH_ADMIN_PASSWORD` and
+   `SECRET_KEY` are set, every protected route is denied. There is no
+   default password.
    ```bash
+   export DISPATCH_ADMIN_USERNAME=admin
+   export DISPATCH_ADMIN_PASSWORD='choose-a-long-random-password'
+   export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
    export GROQ_API_KEY=your_groq_api_key
    export SECRET_KEY=your_secret_key
    ```
@@ -79,9 +86,12 @@ A comprehensive AI-powered dispatch management system for dump truck and aggrega
 1. Connect your GitHub repository to [Render](https://render.com)
 2. Create a new Web Service
 3. Set environment variables:
+   - `DISPATCH_ADMIN_PASSWORD` - **Required.** Operator login password (no default)
+   - `SECRET_KEY` - **Required.** A secure random string for sessions
+   - `DISPATCH_ADMIN_USERNAME` - Optional login username (default `admin`)
+   - `SESSION_COOKIE_SECURE` - `true` on Render/HTTPS (set in render.yaml)
    - `GROQ_API_KEY` - Your Groq API key for AI features
-   - `SECRET_KEY` - A secure random string
-4. Deploy
+4. Deploy, then log in at `/login`
 
 ---
 
@@ -100,6 +110,19 @@ A comprehensive AI-powered dispatch management system for dump truck and aggrega
 
 ## Security Features
 
+- **Authentication (fail closed)** - Every route except `/healthz`,
+  `/login`, and static assets requires a logged-in session
+  (`DISPATCH_ADMIN_USERNAME` / `DISPATCH_ADMIN_PASSWORD`). No default
+  password and no fallback `SECRET_KEY`: if either env var is unset,
+  protected routes are denied.
+- **CSRF Protection** - Mutating requests require a per-session CSRF
+  token (`X-CSRF-Token` header for fetch calls, `csrf_token` form
+  field for forms); session cookie is HttpOnly + SameSite=Lax.
+- **No PII in source control** - Databases (`*.db`) and the private
+  seed file (`seed_data.local.json`) are git-ignored and must never be
+  committed. Driver roster/parking/fleet data is loaded from that
+  private seed file (see `seed_data.example.json`), not hardcoded.
+
 - **Rate Limiting** - 100 requests/minute per IP on AI endpoints
 - **Prompt Injection Protection** - Input sanitization and hardened system prompts
 - **XSS Prevention** - Output sanitization and Content Security Policy
@@ -117,8 +140,7 @@ DispatchSoftware/
 ├── ai_knowledge.py           # AI dispatch engine and scoring
 ├── requirements.txt          # Python dependencies
 ├── database/
-│   ├── schema.sql           # Database schema
-│   └── srm_dispatch.db      # SQLite database
+│   └── schema.sql           # Database schema (DB files are git-ignored)
 └── templates/
     ├── base.html            # Base template
     ├── dashboard.html       # Main dashboard
@@ -160,8 +182,12 @@ DispatchSoftware/
 
 | Variable | Required | Description |
 |----------|----------|-------------|
+| `DISPATCH_ADMIN_PASSWORD` | **Yes** | Operator login password; no default, app denies protected routes until set |
+| `SECRET_KEY` | **Yes** | Flask session secret key; no fallback |
+| `DISPATCH_ADMIN_USERNAME` | No | Login username (default `admin`) |
+| `SESSION_COOKIE_SECURE` | On HTTPS | Set `true` when served over HTTPS |
+| `DISPATCH_SEED_FILE` | No | Private seed JSON path (default `seed_data.local.json`, git-ignored) |
 | `GROQ_API_KEY` | For AI | Groq API key for AI assistant |
-| `SECRET_KEY` | Recommended | Flask session secret key |
 
 ---
 

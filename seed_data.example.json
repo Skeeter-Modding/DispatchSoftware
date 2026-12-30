@@ -1,0 +1,27 @@
+{
+  "_comment": "Copy to seed_data.local.json (git-ignored) on the server and fill in real data there. Never commit real driver names, phone numbers, emails, employee IDs, or home/parking locations.",
+  "fleet_assignments": [
+    ["Example Driver", "TRUCK-1", "TRAILER-1"],
+    ["Second Example Driver", "TRUCK-2", null]
+  ],
+  "driver_parking": {
+    "Example Driver": "Example Plant City"
+  },
+  "drivers": [
+    {
+      "name": "Example Driver",
+      "phone": "555-0100",
+      "email": "example.driver@example.invalid",
+      "employee_id": "EXAMPLE-1",
+      "status": "active"
+    }
+  ],
+  "trucks": [
+    { "truck_number": "TRUCK-1", "status": "active" }
+  ],
+  "trailers": [
+    { "trailer_number": "TRAILER-1", "status": "active" }
+  ],
+  "jobs": [],
+  "plants": []
+}

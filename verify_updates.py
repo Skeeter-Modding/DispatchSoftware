@@ -8,14 +8,6 @@ c.execute("SELECT COUNT(*) FROM drivers WHERE status = 'active'")
 driver_count = c.fetchone()[0]
 print(f"👨‍✈️ Active Drivers: {driver_count}")
 
-# Check if Kimberly Hill exists
-c.execute("SELECT * FROM drivers WHERE name LIKE '%Kimberly%'")
-kimberly = c.fetchone()
-if kimberly:
-    print("⚠️  Kimberly Hill still in database")
-else:
-    print("✓ Kimberly Hill removed successfully")
-
 # Check pickup locations
 c.execute("SELECT COUNT(*) FROM pickup_locations")
 pickup_count = c.fetchone()[0]

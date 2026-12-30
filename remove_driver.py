@@ -1,21 +1,37 @@
+#!/usr/bin/env python3
+"""Remove one driver by exact name from the local dispatch database.
+
+Usage: python remove_driver.py "Driver Name" --yes
+The name is supplied at runtime; no driver names are stored in source.
+"""
+
+import argparse
 import sqlite3
+import sys
 
-def remove_driver():
-    """Remove Kimberly Hill from drivers table"""
-    conn = sqlite3.connect('database/srm_dispatch.db')
-    cursor = conn.cursor()
-    
-    # Remove Kimberly Hill
-    cursor.execute("DELETE FROM drivers WHERE name LIKE '%Kimberly Hill%'")
-    
-    rows_deleted = cursor.rowcount
-    conn.commit()
-    conn.close()
-    
-    if rows_deleted > 0:
-        print(f"✓ Removed Kimberly Hill from drivers database")
-    else:
-        print("✗ Kimberly Hill not found in drivers database")
+import config
 
-if __name__ == "__main__":
-    remove_driver()
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('name', help='Exact driver name to remove')
+    parser.add_argument('--yes', action='store_true',
+                        help='Confirm the deletion')
+    args = parser.parse_args(argv)
+    if not args.yes:
+        print('Refusing to delete without --yes.', file=sys.stderr)
+        return 2
+    conn = sqlite3.connect(config.DATABASE_PATH)
+    try:
+        with conn:
+            cursor = conn.execute(
+                'DELETE FROM drivers WHERE name = ?', (args.name,)
+            )
+        print(f'Removed {cursor.rowcount} driver record(s).')
+    finally:
+        conn.close()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

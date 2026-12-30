@@ -7,6 +7,17 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11"
+      # Required auth (fail closed: app denies all protected routes
+      # until both are set). Set values in the Render dashboard.
+      - key: DISPATCH_ADMIN_PASSWORD
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      # Optional login username (defaults to "admin")
+      - key: DISPATCH_ADMIN_USERNAME
+        value: "admin"
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
       # Turso Database (free persistent storage)
       - key: TURSO_DATABASE_URL
         sync: false  # Set manually in Render dashboard
