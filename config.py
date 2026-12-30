@@ -5,7 +5,9 @@ Environment Variables (set these for production):
 - TURSO_DATABASE_URL: Turso database URL (e.g., libsql://yourdb.turso.io)
 - TURSO_AUTH_TOKEN: Turso authentication token
 - DATABASE_PATH: Path to SQLite database file (fallback if Turso not configured)
-- SECRET_KEY: Flask secret key for session security
+- SECRET_KEY: Flask secret key for session security (required, no default)
+- DISPATCH_ADMIN_PASSWORD: operator login password (required, no default)
+- DISPATCH_ADMIN_USERNAME: operator login username (default: admin)
 - GROQ_API_KEY: API key for Groq AI integration
 - SAMSARA_API_TOKEN: API token for Samsara GPS integration
 """
@@ -35,8 +37,24 @@ SCHEMA_PATH = os.path.join(os.path.dirname(__file__), 'database', 'schema.sql')
 # =============================================================================
 # SECURITY CONFIGURATION
 # =============================================================================
-SECRET_KEY = os.environ.get('SECRET_KEY', 'srm-dispatch-secret-key-2024-change-in-production')
-DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
+# No fallback: sessions/auth fail closed until SECRET_KEY is set.
+SECRET_KEY = os.environ.get('SECRET_KEY')
+
+# Single-operator login. No default password: if
+# DISPATCH_ADMIN_PASSWORD is unset, every protected route is denied.
+DISPATCH_ADMIN_USERNAME = os.environ.get('DISPATCH_ADMIN_USERNAME', 'admin')
+DISPATCH_ADMIN_PASSWORD = os.environ.get('DISPATCH_ADMIN_PASSWORD')
+
+# Set to True when served over HTTPS (e.g. on Render).
+SESSION_COOKIE_SECURE = os.environ.get(
+    'SESSION_COOKIE_SECURE', 'False'
+).lower() in ('true', '1', 'yes')
+
+# Private seed data (driver roster / parking / fleet assignments) lives
+# in a local JSON file that is git-ignored, never in source. See
+# seed_data.example.json for the shape.
+SEED_DATA_FILE = os.environ.get('DISPATCH_SEED_FILE', 'seed_data.local.json')
+DEBUG = os.environ.get('DEBUG', 'False').lower() in ('true', '1', 'yes')
 
 # =============================================================================
 # SAMSARA API CONFIGURATION

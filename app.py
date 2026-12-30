@@ -5,12 +5,16 @@ Updated for tons measurement and historical load tracking
 Enhanced with AI-powered smart dispatch optimization
 """
 
-from flask import Flask, render_template, request, jsonify, redirect, url_for
+from flask import Flask, render_template, request, jsonify, redirect, url_for, session
 import sqlite3
 import datetime
 import json
 from functools import wraps
 import os
+import hmac
+import secrets
+import time
+from urllib.parse import urlparse
 
 # Import configuration
 import config
@@ -49,6 +53,172 @@ samsara_api = None  # Initialized after DB is ready
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = config.SECRET_KEY
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['SESSION_COOKIE_SECURE'] = config.SESSION_COOKIE_SECURE
+app.config['PERMANENT_SESSION_LIFETIME'] = datetime.timedelta(hours=12)
+
+# ---------------------------------------------------------------------------
+# Authentication (fail closed)
+#
+# Every route except /healthz, /login and static assets requires a
+# logged-in session. There is no default password and no fallback
+# secret key: until DISPATCH_ADMIN_PASSWORD and SECRET_KEY are set in
+# the environment, protected routes are denied (503 / redirect to a
+# login page that explains what to configure). Mutating requests
+# (POST/PUT/PATCH/DELETE) additionally require a CSRF token, sent by
+# the UI as the X-CSRF-Token header (fetch) or a csrf_token form field.
+# ---------------------------------------------------------------------------
+
+_PUBLIC_ENDPOINTS = {'static', 'health', 'login'}
+_MUTATING_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
+_login_attempts = {}  # ip -> [timestamps], best-effort in-process throttle
+
+
+def _auth_configured():
+    return bool(config.DISPATCH_ADMIN_PASSWORD) and bool(config.SECRET_KEY)
+
+
+def _csrf_token():
+    token = session.get('_csrf_token')
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session['_csrf_token'] = token
+    return token
+
+
+@app.context_processor
+def _inject_csrf_token():
+    return {'csrf_token': _csrf_token}
+
+
+def _csrf_valid():
+    expected = session.get('_csrf_token') or ''
+    supplied = (
+        request.headers.get('X-CSRF-Token')
+        or request.form.get('csrf_token')
+        or ''
+    )
+    return bool(expected) and hmac.compare_digest(str(supplied), str(expected))
+
+
+def _is_api_request():
+    return request.path.startswith('/api/')
+
+
+def _auth_not_configured_response():
+    message = (
+        'Authentication is not configured. Set DISPATCH_ADMIN_PASSWORD '
+        'and SECRET_KEY in the environment and restart.'
+    )
+    if _is_api_request():
+        return jsonify({'success': False, 'error': message}), 503
+    return redirect(url_for('login'))
+
+
+@app.before_request
+def _require_login_and_csrf():
+    endpoint = request.endpoint
+    if endpoint in ('static', 'health'):
+        return None
+    if not _auth_configured():
+        if endpoint == 'login':
+            return None  # login view renders the configuration error
+        return _auth_not_configured_response()
+    if endpoint == 'login':
+        if request.method == 'POST' and not _csrf_valid():
+            return jsonify({'success': False, 'error': 'Invalid CSRF token'}), 400
+        return None
+    if not session.get('authenticated'):
+        if _is_api_request():
+            return jsonify({'success': False, 'error': 'Authentication required'}), 401
+        return redirect(url_for('login', next=request.path))
+    if request.method in _MUTATING_METHODS and not _csrf_valid():
+        if _is_api_request():
+            return jsonify({'success': False, 'error': 'Invalid CSRF token'}), 403
+        return 'Invalid CSRF token', 403
+    return None
+
+
+def _safe_next(value):
+    if not value:
+        return url_for('dashboard')
+    parsed = urlparse(value)
+    if parsed.scheme or parsed.netloc or not value.startswith('/') or value.startswith('//'):
+        return url_for('dashboard')
+    return value
+
+
+@app.route('/healthz')
+@app.route('/health')
+def health():
+    return jsonify({'status': 'ok'})
+
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    if not _auth_configured():
+        return render_template(
+            'login.html',
+            error=(
+                'Authentication is not configured on the server. Set '
+                'DISPATCH_ADMIN_PASSWORD and SECRET_KEY in the '
+                'environment (see README) and restart.'
+            ),
+            configured=False,
+        ), 503
+    if session.get('authenticated'):
+        return redirect(_safe_next(request.args.get('next')))
+    error = None
+    if request.method == 'POST':
+        now = time.time()
+        attempts = [ts for ts in _login_attempts.get(request.remote_addr, [])
+                    if now - ts < 900]
+        if len(attempts) >= 20:
+            error = 'Too many login attempts. Try again later.'
+            return render_template('login.html', error=error, configured=True), 429
+        username = request.form.get('username', '')
+        password = request.form.get('password', '')
+        if (
+            hmac.compare_digest(username, config.DISPATCH_ADMIN_USERNAME)
+            and hmac.compare_digest(password, config.DISPATCH_ADMIN_PASSWORD)
+        ):
+            _login_attempts.pop(request.remote_addr, None)
+            session.clear()
+            session['authenticated'] = True
+            session['username'] = username
+            session.permanent = True
+            _csrf_token()  # rotate token after login
+            return redirect(_safe_next(request.args.get('next') or request.form.get('next')))
+        attempts.append(now)
+        _login_attempts[request.remote_addr] = attempts
+        error = 'Invalid username or password.'
+    return render_template(
+        'login.html', error=error, configured=True,
+        next_url=request.args.get('next', ''),
+    ), (401 if error else 200)
+
+
+@app.route('/logout', methods=['POST'])
+def logout():
+    session.clear()
+    return redirect(url_for('login'))
+
+
+def load_seed_data():
+    """Load private seed data from the git-ignored local JSON file.
+
+    Returns a dict, or None when no seed file exists. Roster/parking
+    data must never be hardcoded in source; see seed_data.example.json.
+    """
+    path = config.SEED_DATA_FILE
+    if not path or not os.path.exists(path):
+        return None
+    with open(path, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+    if not isinstance(data, dict):
+        raise ValueError('Seed data file must contain a JSON object')
+    return data
 
 # Database path from config (supports DATABASE_PATH environment variable)
 DATABASE = config.DATABASE_PATH
@@ -1580,34 +1750,34 @@ def delete_driver_default(default_id):
 @app.route('/driver-defaults/bulk-create', methods=['POST'])
 def bulk_create_driver_defaults():
     """Bulk create driver defaults from fleet roster"""
-    # SRM Fleet driver-truck assignments
-    FLEET_ASSIGNMENTS = [
-        ("THOR WAYMAN", "23060", "DT-59"),
-        ("ALBERT MITCHELL", "23066", "DT65"),
-        ("DAVID POWELL", "23068", "DT-67"),
-        ("TALLY BUTLER", "24067", "DT-87"),
-        ("KEITH CROFT", "24068", "DT88"),
-        ("JEROME POLITE", "25046", "DT-107"),
-        ("CLEVELAND TOLBERT", "25049", "DT-111"),
-        ("RYAN REED", "25052", "BT-114"),
-        ("DONNELL DAVIS", "825", None),
-        ("KIMBERLY ROBERTS", "828", None),
-        ("DONALD WINTER", "829", None),
-        ("JOSEPH K. SARGENT", "SG24", None),
-        ("LONNIE THOMPSON", "SG27", None),
-        ("RACHEL HUTTO", "SG28", None),
-        ("NAQUETIG LEWIS", "SG9", "DT11"),
-        ("DAVID HOUSTON", "T10", "WT-14"),
-        ("GLENN GOODNO", "T7", None),
-        ("KIMBERLY HILL", "W10", None),
-        ("LESLEY MURPHY", "W14", "D03"),
-        ("RENA ABROMOWITZ", "W19", None),
-        ("JIMMY LAND", "W23", "WT-13"),
-        ("BILL RUMPTZ", "W28", None),
-        ("DORRELL GRANT", "W29", None),
-        ("ALICIA SAMPSON", "W30", None),
-        ("QUADASHA JACKSON", "W31", None),
-    ]
+    # Fleet assignments come from the private, git-ignored seed file
+    # (DISPATCH_SEED_FILE), never from source. Expected shape:
+    #   {"fleet_assignments": [["Driver Name", "TRUCK-1", "TRAILER-1"], ...]}
+    try:
+        seed = load_seed_data() or {}
+    except (OSError, ValueError) as e:
+        return jsonify({'success': False, 'error': f'Invalid seed data file: {e}'}), 400
+    raw_assignments = seed.get('fleet_assignments')
+    if not raw_assignments:
+        return jsonify({
+            'success': False,
+            'error': (
+                'No fleet_assignments found. Create the private seed file '
+                f'({config.SEED_DATA_FILE}, see seed_data.example.json) '
+                'on the server; roster data is not stored in source.'
+            ),
+        }), 400
+    FLEET_ASSIGNMENTS = []
+    for entry in raw_assignments:
+        if isinstance(entry, dict):
+            FLEET_ASSIGNMENTS.append((
+                entry.get('driver_name'), entry.get('truck_number'),
+                entry.get('trailer_number'),
+            ))
+        elif isinstance(entry, (list, tuple)) and len(entry) >= 2:
+            FLEET_ASSIGNMENTS.append((
+                entry[0], entry[1], entry[2] if len(entry) > 2 else None,
+            ))
 
     created = 0
     errors = []
@@ -2684,33 +2854,23 @@ def load_driver_parking_data():
     Load the known driver parking locations.
     This data was provided by the user.
     """
-    # Driver parking data: driver name -> plant city
-    driver_parking = {
-        'Thor': 'Statesboro',
-        'Albert': 'Garden City',
-        'David Powell': 'Guyton',
-        'Tally Butler': 'Guyton',
-        'Keith Croft': 'Statesboro',
-        'Jerome Polite': 'Walthourville',
-        'Cleveland': 'Savannah',
-        'Ryan Reed': 'Walthourville',
-        'Donnell Davis': 'Statesboro',
-        'Kimberly Roberts': 'Bloomingdale',
-        'Donald Winter': 'Statesboro',
-        'Joseph Sargent': 'Statesboro',
-        'Lonnie': 'Midway',
-        'Rachel': 'Midway',
-        'Naquetig Lewis': 'Bloomingdale',
-        'David Houston': 'Walthourville',
-        'Glenn Goodno': 'Statesboro',
-        'Lesley Murphy': 'Walthourville',
-        'Rena': 'Bloomingdale',
-        'Jimmy Land': 'Macon',
-        'Bill Rumptz': 'Bloomingdale',
-        'Dorrell': 'Guyton',
-        'Alicia': 'Bloomingdale',
-        'Quadasha Jackson': 'Statesboro',
-    }
+    # Parking locations come from the private, git-ignored seed file
+    # (DISPATCH_SEED_FILE), never from source. Expected shape:
+    #   {"driver_parking": {"Driver Name": "Plant City", ...}}
+    try:
+        seed = load_seed_data() or {}
+    except (OSError, ValueError) as e:
+        return jsonify({'success': False, 'error': f'Invalid seed data file: {e}'}), 400
+    driver_parking = seed.get('driver_parking')
+    if not isinstance(driver_parking, dict) or not driver_parking:
+        return jsonify({
+            'success': False,
+            'error': (
+                'No driver_parking found. Create the private seed file '
+                f'({config.SEED_DATA_FILE}, see seed_data.example.json) '
+                'on the server; roster data is not stored in source.'
+            ),
+        }), 400
 
     updated = 0
     not_found_drivers = []
@@ -3016,10 +3176,41 @@ def ensure_tables_exist():
     except:
         pass  # Column already exists
 
+    # schema.sql's daily_driver_summary lacks the columns app.py uses;
+    # add them so a fresh (empty) database works.
+    for _col, _def in (('date', 'TEXT'), ('completed_loads', 'INTEGER DEFAULT 0')):
+        try:
+            cur.execute(f'ALTER TABLE daily_driver_summary ADD COLUMN {_col} {_def}')
+        except Exception:
+            pass  # Column already exists
+
     conn.commit()
     conn.close()
 
+def ensure_core_schema():
+    """Create the core schema when starting against an empty database.
+
+    The committed .db files were removed from the repo, so a fresh
+    checkout/Render deploy may have no database at all; startup must
+    still work (with no driver/roster data until it is seeded
+    privately). init_db() applies database/schema.sql.
+    """
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name IN ('drivers', 'trucks')"
+        )
+        existing = {row[0] for row in cur.fetchall()}
+    finally:
+        conn.close()
+    if existing != {'drivers', 'trucks'}:
+        init_db()
+
+
 # Run table check on startup
+ensure_core_schema()
 ensure_tables_exist()
 
 # ============ AI KNOWLEDGE INITIALIZATION ============
@@ -3241,4 +3432,4 @@ ensure_ai_tables_exist()
 load_ai_knowledge_from_db()
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5500)
+    app.run(debug=config.DEBUG, host='0.0.0.0', port=int(os.environ.get('PORT', '5500')))

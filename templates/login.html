@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - SRM Dispatch</title>
+    <style>
+        body { font-family: system-ui, sans-serif; background: #f4f6f8; margin: 0;
+               display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+        .card { background: #fff; padding: 2rem; border-radius: 8px; width: min(92vw, 360px);
+                box-shadow: 0 2px 12px rgba(0,0,0,.12); }
+        label { display: block; margin: 1rem 0 .25rem; font-weight: 600; }
+        input { width: 100%; padding: .6rem; box-sizing: border-box; }
+        button { width: 100%; padding: .7rem; margin-top: 1.25rem; cursor: pointer; }
+        .error { background: #fdecea; color: #7a1f1a; padding: .75rem; border-radius: 6px; }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <h1>SRM Dispatch</h1>
+        {% if error %}<p class="error">{{ error }}</p>{% endif %}
+        {% if configured %}
+        <form method="post" action="{{ url_for('login') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="next" value="{{ next_url or '' }}">
+            <label for="username">Username</label>
+            <input id="username" name="username" autocomplete="username" required>
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password"
+                   autocomplete="current-password" required>
+            <button type="submit">Log in</button>
+        </form>
+        {% endif %}
+    </main>
+</body>
+</html>
